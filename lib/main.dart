@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -12,7 +13,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const supabaseUrl = 'https://vwqnrmdcmlgwnahlvuqt.supabase.co';
 const supabaseKey = 'sb_publishable_2ir0HNOfCFt-zQEkfyvpsA_UYXRlrl3';
 
-final supabase = Supabase.instance.client;
+SupabaseClient get supabase => Supabase.instance.client;
 final localNotifications = FlutterLocalNotificationsPlugin();
 
 @pragma('vm:entry-point')
@@ -95,11 +96,96 @@ Future<void> _siapkanNotifikasiTeknisi() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
-  await _siapkanNotifikasiTeknisi();
-  runApp(const EcoTeknisiApp());
+  runApp(const _EcoTeknisiBootstrap());
+}
+
+class _EcoTeknisiBootstrap extends StatefulWidget {
+  const _EcoTeknisiBootstrap();
+
+  @override
+  State<_EcoTeknisiBootstrap> createState() => _EcoTeknisiBootstrapState();
+}
+
+class _EcoTeknisiBootstrapState extends State<_EcoTeknisiBootstrap> {
+  late final Future<void> _startup = _mulai();
+
+  Future<void> _mulai() async {
+    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
+    unawaited(_aktifkanFirebaseDenganAman());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _startup,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: Scaffold(
+              body: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_outlined,
+                          size: 64,
+                          color: EcoTeknisiApp.blue,
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'ECO Teknisi belum dapat terhubung',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          snapshot.error.toString(),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: Scaffold(
+              backgroundColor: Colors.white,
+              body: Center(
+                child: CircularProgressIndicator(color: EcoTeknisiApp.blue),
+              ),
+            ),
+          );
+        }
+
+        return const EcoTeknisiApp();
+      },
+    );
+  }
+}
+
+Future<void> _aktifkanFirebaseDenganAman() async {
+  try {
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    await _siapkanNotifikasiTeknisi();
+  } catch (error, stackTrace) {
+    // Firebase/FCM tidak boleh menahan layar splash atau menutup aplikasi.
+    debugPrint('Firebase ECO Teknisi belum siap: $error');
+    debugPrintStack(stackTrace: stackTrace);
+  }
 }
 
 class EcoTeknisiApp extends StatelessWidget {
@@ -236,48 +322,95 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Colors.white,
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
-      child: Column(
-        children: [
-          const Text(
-            'ECO TEKNISI',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: EcoTeknisiApp.blue,
-              fontSize: 28,
-              fontWeight: FontWeight.w900,
-              letterSpacing: .4,
-            ),
-          ),
-          Container(
-            width: 160,
-            height: 3,
-            margin: const EdgeInsets.only(top: 4, bottom: 8),
-            decoration: BoxDecoration(
-              color: EcoTeknisiApp.red,
-              borderRadius: BorderRadius.circular(99),
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-              color: EcoTeknisiApp.blue,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Text(
-              'DAIHATSU PURWAKARTA',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.5,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final mobile = constraints.maxWidth < 700;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: mobile ? 78 : 150,
+                height: mobile ? 76 : 118,
+                child: Image.asset(
+                  'assets/logo_daihatsu.png',
+                  fit: BoxFit.contain,
+                ),
               ),
-            ),
-          ),
-        ],
+              Container(
+                width: 1.3,
+                height: mobile ? 64 : 102,
+                margin: EdgeInsets.symmetric(horizontal: mobile ? 9 : 18),
+                color: EcoTeknisiApp.blue,
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'ECO TEKNISI',
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: EcoTeknisiApp.blue,
+                                fontSize: mobile ? 25 : 46,
+                                height: .95,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: .2,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Container(
+                              width: mobile ? 190 : 350,
+                              height: 3,
+                              decoration: BoxDecoration(
+                                color: EcoTeknisiApp.red,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      alignment: Alignment.center,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: mobile ? 8 : 18,
+                        vertical: mobile ? 4 : 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: EcoTeknisiApp.blue,
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'DAIHATSU PURWAKARTA',
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: mobile ? 10 : 19,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: mobile ? 1.1 : 2.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

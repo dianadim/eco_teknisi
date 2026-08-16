@@ -38,6 +38,9 @@ jobs:
       - name: Ambil dependency
         run: flutter pub get
 
+      - name: Pasang icon ECO Teknisi
+        run: dart run flutter_launcher_icons
+
       - name: Build APK release
         env:
           JAVA_TOOL_OPTIONS: >-
