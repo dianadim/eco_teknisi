@@ -8,6 +8,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const supabaseUrl = 'https://vwqnrmdcmlgwnahlvuqt.supabase.co';
@@ -23,15 +24,13 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 Future<void> _siapkanNotifikasiTeknisi() async {
   if (kIsWeb) return;
-
   const channel = AndroidNotificationChannel(
     'eco_teknisi_orders',
     'Order Pemeriksaan ECO',
-    description: 'Notifikasi order pemeriksaan baru dari Service Advisor',
+    description: 'Notifikasi order baru untuk seluruh teknisi',
     importance: Importance.max,
     playSound: true,
   );
-
   await localNotifications.initialize(
     const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -43,7 +42,6 @@ Future<void> _siapkanNotifikasiTeknisi() async {
         AndroidFlutterLocalNotificationsPlugin
       >()
       ?.createNotificationChannel(channel);
-
   final messaging = FirebaseMessaging.instance;
   await messaging.requestPermission(alert: true, badge: true, sound: true);
   await messaging.setAutoInitEnabled(true);
@@ -69,7 +67,6 @@ Future<void> _siapkanNotifikasiTeknisi() async {
   final token = await messaging.getToken();
   if (token != null) await simpanToken(token);
   messaging.onTokenRefresh.listen(simpanToken);
-
   FirebaseMessaging.onMessage.listen((message) async {
     final notification = message.notification;
     if (notification == null) return;
@@ -77,13 +74,12 @@ Future<void> _siapkanNotifikasiTeknisi() async {
       message.messageId?.hashCode ??
           DateTime.now().millisecondsSinceEpoch.remainder(100000),
       notification.title ?? 'Pemeriksaan Baru ECO',
-      notification.body ?? 'Ada kendaraan yang menunggu pemeriksaan teknisi.',
+      notification.body ?? 'Ada kendaraan yang menunggu pemeriksaan.',
       const NotificationDetails(
         android: AndroidNotificationDetails(
           'eco_teknisi_orders',
           'Order Pemeriksaan ECO',
-          channelDescription:
-              'Notifikasi order pemeriksaan baru dari Service Advisor',
+          channelDescription: 'Notifikasi order baru untuk seluruh teknisi',
           importance: Importance.max,
           priority: Priority.high,
           playSound: true,
@@ -101,7 +97,6 @@ Future<void> main() async {
 
 class _EcoTeknisiBootstrap extends StatefulWidget {
   const _EcoTeknisiBootstrap();
-
   @override
   State<_EcoTeknisiBootstrap> createState() => _EcoTeknisiBootstrapState();
 }
@@ -123,53 +118,27 @@ class _EcoTeknisiBootstrapState extends State<_EcoTeknisiBootstrap> {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             home: Scaffold(
-              body: SafeArea(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.cloud_off_outlined,
-                          size: 64,
-                          color: EcoTeknisiApp.blue,
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'ECO Teknisi belum dapat terhubung',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          snapshot.error.toString(),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'ECO Teknisi gagal terhubung:\n${snapshot.error}',
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),
             ),
           );
         }
-
         if (snapshot.connectionState != ConnectionState.done) {
           return const MaterialApp(
             debugShowCheckedModeBanner: false,
             home: Scaffold(
               backgroundColor: Colors.white,
-              body: Center(
-                child: CircularProgressIndicator(color: EcoTeknisiApp.blue),
-              ),
+              body: Center(child: CircularProgressIndicator()),
             ),
           );
         }
-
         return const EcoTeknisiApp();
       },
     );
@@ -182,7 +151,6 @@ Future<void> _aktifkanFirebaseDenganAman() async {
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     await _siapkanNotifikasiTeknisi();
   } catch (error, stackTrace) {
-    // Firebase/FCM tidak boleh menahan layar splash atau menutup aplikasi.
     debugPrint('Firebase ECO Teknisi belum siap: $error');
     debugPrintStack(stackTrace: stackTrace);
   }
@@ -232,6 +200,10 @@ class OrderListPage extends StatefulWidget {
 
 class _OrderListPageState extends State<OrderListPage> {
   late final Stream<List<Map<String, dynamic>>> _orders;
+  String _filter = 'SEMUA';
+  bool _hapusMode = false;
+  final Set<String> _selected = {};
+  String _teknisi = '';
 
   @override
   void initState() {
@@ -240,7 +212,146 @@ class _OrderListPageState extends State<OrderListPage> {
         .from('eco_orders')
         .stream(primaryKey: ['id'])
         .order('created_at', ascending: false);
+    _loadTeknisi();
   }
+
+  Future<void> _loadTeknisi() async {
+    final prefs = await SharedPreferences.getInstance();
+    final nama = (prefs.getString('eco_teknisi_device') ?? '').trim();
+    if (!mounted) return;
+    setState(() => _teknisi = nama);
+    if (nama.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _editTeknisi(wajib: true);
+      });
+    }
+  }
+
+  Future<void> _editTeknisi({bool wajib = false}) async {
+    final c = TextEditingController(text: _teknisi);
+    final nama = await showDialog<String>(
+      context: context,
+      barrierDismissible: !wajib,
+      builder: (dc) => AlertDialog(
+        title: const Text('Identitas Teknisi'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Nama Teknisi',
+            prefixIcon: Icon(Icons.badge_outlined),
+          ),
+          onSubmitted: (v) {
+            if (v.trim().isNotEmpty) Navigator.pop(dc, v.trim());
+          },
+        ),
+        actions: [
+          if (!wajib)
+            TextButton(
+              onPressed: () => Navigator.pop(dc),
+              child: const Text('BATAL'),
+            ),
+          FilledButton(
+            onPressed: () {
+              if (c.text.trim().isNotEmpty) Navigator.pop(dc, c.text.trim());
+            },
+            child: const Text('SIMPAN'),
+          ),
+        ],
+      ),
+    );
+    c.dispose();
+    if (nama == null || nama.trim().isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('eco_teknisi_device', nama.trim());
+    if (mounted) setState(() => _teknisi = nama.trim());
+  }
+
+  String _kategoriSa(Map<String, dynamic> o) {
+    // Filter kartu ECO berdasarkan NAMA SA, bukan sa_id/device.
+    // sa_id (sa1/sa2/sa3) tetap dipakai untuk identitas perangkat/notifikasi.
+    final namaSa = (o['nama_sa'] ?? '').toString().trim().toUpperCase();
+
+    if (namaSa.contains('DIAN')) return 'DIAN';
+    if (namaSa.contains('DENDI')) return 'DENDI';
+    if (namaSa.contains('ASEP')) return 'ASEP';
+    return '';
+  }
+
+  List<Map<String, dynamic>> _visible(List<Map<String, dynamic>> all) =>
+      _filter == 'SEMUA'
+      ? all
+      : all.where((o) => _kategoriSa(o) == _filter).toList();
+
+  Future<void> _hapus() async {
+    if (_selected.isEmpty) return;
+    final ok =
+        await showDialog<bool>(
+          context: context,
+          builder: (dc) => AlertDialog(
+            title: const Text('Hapus History?'),
+            content: Text(
+              '${_selected.length} kartu yang dipilih akan dihapus beserta data temuannya.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dc, false),
+                child: const Text('BATAL'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dc, true),
+                child: const Text('HAPUS'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!ok) return;
+
+    try {
+      for (final id in _selected.toList()) {
+        final rows = await supabase
+            .from('eco_findings')
+            .select('foto_url')
+            .eq('order_id', id);
+        final paths = <String>[];
+        for (final r in (rows as List)) {
+          final x = r['foto_url']?.toString().trim() ?? '';
+          if (x.isNotEmpty) paths.add(x);
+        }
+        if (paths.isNotEmpty) {
+          try {
+            await supabase.storage.from('eco-findings').remove(paths);
+          } catch (_) {}
+        }
+        await supabase.from('eco_findings').delete().eq('order_id', id);
+        await supabase.from('eco_orders').delete().eq('id', id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _selected.clear();
+        _hapusMode = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('History berhasil dihapus.')),
+      );
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Gagal menghapus: $e')));
+    }
+  }
+
+  Widget _chip(String x) => ChoiceChip(
+    label: Text(x),
+    selected: _filter == x,
+    onSelected: (_) => setState(() {
+      _filter = x;
+      _selected.clear();
+    }),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -258,15 +369,74 @@ class _OrderListPageState extends State<OrderListPage> {
                 color: const Color(0xFFF0F2F8),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: const Column(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Daftar Kendaraan',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Daftar Kendaraan',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Estimasi dari SA yang menunggu pemeriksaan teknisi.',
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Identitas Teknisi',
+                        onPressed: () => _editTeknisi(),
+                        icon: const Icon(Icons.badge_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Clear History',
+                        onPressed: () => setState(() {
+                          _hapusMode = !_hapusMode;
+                          if (!_hapusMode) _selected.clear();
+                        }),
+                        icon: Icon(
+                          _hapusMode
+                              ? Icons.close
+                              : Icons.delete_sweep_outlined,
+                        ),
+                      ),
+                    ],
                   ),
-                  SizedBox(height: 4),
-                  Text('Estimasi dari SA yang menunggu pemeriksaan teknisi.'),
+                  if (_teknisi.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: Text(
+                        'Teknisi: $_teknisi',
+                        style: const TextStyle(
+                          color: EcoTeknisiApp.blue,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _chip('SEMUA'),
+                        const SizedBox(width: 6),
+                        _chip('DIAN'),
+                        const SizedBox(width: 6),
+                        _chip('DENDI'),
+                        const SizedBox(width: 6),
+                        _chip('ASEP'),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -274,37 +444,88 @@ class _OrderListPageState extends State<OrderListPage> {
               child: StreamBuilder<List<Map<String, dynamic>>>(
                 stream: _orders,
                 builder: (context, snapshot) {
-                  if (snapshot.hasError) {
+                  if (snapshot.hasError)
                     return _EmptyState(
                       icon: Icons.error_outline,
                       text: 'Gagal memuat data.\n${snapshot.error}',
                     );
-                  }
-                  if (!snapshot.hasData) {
+                  if (!snapshot.hasData)
                     return const Center(child: CircularProgressIndicator());
-                  }
-                  final orders = snapshot.data!;
-                  if (orders.isEmpty) {
+                  final data = _visible(snapshot.data!);
+                  if (data.isEmpty)
                     return const _EmptyState(
                       icon: Icons.directions_car_outlined,
-                      text: 'Belum ada estimasi dari SA.',
+                      text: 'Belum ada estimasi pada kategori ini.',
                     );
-                  }
-                  return ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                    itemCount: orders.length,
-                    itemBuilder: (_, i) {
-                      final order = orders[i];
-                      return _OrderCard(
-                        order: order,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => OrderDetailPage(order: order),
+                  return Column(
+                    children: [
+                      if (_hapusMode)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () => setState(() {
+                                    final ids = data
+                                        .map((e) => e['id'].toString())
+                                        .toSet();
+                                    ids.every(_selected.contains)
+                                        ? _selected.removeAll(ids)
+                                        : _selected.addAll(ids);
+                                  }),
+                                  child: const Text('SEMUA'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: _selected.isEmpty ? null : _hapus,
+                                  icon: const Icon(Icons.delete_outline),
+                                  label: const Text('HAPUS'),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      );
-                    },
+                      Expanded(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                          itemCount: data.length,
+                          itemBuilder: (_, i) {
+                            final o = data[i];
+                            final id = o['id'].toString();
+                            return _OrderCard(
+                              order: o,
+                              selectionMode: _hapusMode,
+                              selected: _selected.contains(id),
+                              onSelected: (v) => setState(() {
+                                v ? _selected.add(id) : _selected.remove(id);
+                              }),
+                              onTap: () {
+                                if (_hapusMode) {
+                                  setState(() {
+                                    _selected.contains(id)
+                                        ? _selected.remove(id)
+                                        : _selected.add(id);
+                                  });
+                                  return;
+                                }
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => OrderDetailPage(
+                                      order: o,
+                                      technicianName: _teknisi,
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -321,94 +542,106 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const navy = Color(0xFF073676);
+    const red = Color(0xFFE60012);
     return Container(
       width: double.infinity,
-      color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      color: navy,
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final mobile = constraints.maxWidth < 700;
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(
-                width: mobile ? 78 : 150,
-                height: mobile ? 76 : 118,
-                child: Image.asset(
-                  'assets/logo_daihatsu.png',
-                  fit: BoxFit.contain,
+          return Container(
+            width: double.infinity,
+            padding: EdgeInsets.fromLTRB(
+              mobile ? 10 : 20,
+              mobile ? 8 : 14,
+              mobile ? 10 : 20,
+              mobile ? 8 : 14,
+            ),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: mobile ? 78 : 150,
+                  height: mobile ? 76 : 118,
+                  child: Image.asset(
+                    'assets/logo_daihatsu.png',
+                    fit: BoxFit.contain,
+                  ),
                 ),
-              ),
-              Container(
-                width: 1.3,
-                height: mobile ? 64 : 102,
-                margin: EdgeInsets.symmetric(horizontal: mobile ? 9 : 18),
-                color: EcoTeknisiApp.blue,
-              ),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'ECO TEKNISI',
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: EcoTeknisiApp.blue,
-                                fontSize: mobile ? 25 : 46,
-                                height: .95,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: .2,
+                Container(
+                  width: 1.3,
+                  height: mobile ? 64 : 102,
+                  margin: EdgeInsets.symmetric(horizontal: mobile ? 9 : 18),
+                  color: navy,
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'ECO TEKNISI',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: mobile ? 25 : 46,
+                                  height: .95,
+                                  fontWeight: FontWeight.w900,
+                                  color: navy,
+                                  letterSpacing: .2,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 5),
-                            Container(
-                              width: mobile ? 190 : 350,
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: EcoTeknisiApp.red,
-                                borderRadius: BorderRadius.circular(99),
+                              const SizedBox(height: 5),
+                              Container(
+                                width: mobile ? 190 : 350,
+                                height: 3,
+                                decoration: BoxDecoration(
+                                  color: red,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      alignment: Alignment.center,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: mobile ? 8 : 18,
-                        vertical: mobile ? 4 : 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: EcoTeknisiApp.blue,
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
+                      const SizedBox(height: 6),
+                      Container(
+                        alignment: Alignment.center,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: mobile ? 8 : 18,
+                          vertical: mobile ? 6 : 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: navy,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                         child: Text(
                           'DAIHATSU PURWAKARTA',
                           maxLines: 1,
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: mobile ? 10 : 19,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: mobile ? 1.1 : 2.6,
+                            fontSize: mobile ? 11 : 18,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: mobile ? 1.1 : 1.6,
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -467,8 +700,17 @@ class _Info extends StatelessWidget {
 class _OrderCard extends StatelessWidget {
   final Map<String, dynamic> order;
   final VoidCallback onTap;
+  final bool selectionMode;
+  final bool selected;
+  final ValueChanged<bool> onSelected;
 
-  const _OrderCard({required this.order, required this.onTap});
+  const _OrderCard({
+    required this.order,
+    required this.onTap,
+    this.selectionMode = false,
+    this.selected = false,
+    required this.onSelected,
+  });
 
   String v(String key) {
     final value = order[key]?.toString().trim() ?? '';
@@ -492,6 +734,13 @@ class _OrderCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (selectionMode) ...[
+                Checkbox(
+                  value: selected,
+                  onChanged: (v) => onSelected(v ?? false),
+                ),
+                const SizedBox(width: 4),
+              ],
               Container(
                 width: 46,
                 height: 46,
@@ -532,10 +781,11 @@ class _OrderCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Icon(Icons.chevron_right),
-              ),
+              if (!selectionMode)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Icon(Icons.chevron_right),
+                ),
             ],
           ),
         ),
@@ -546,8 +796,13 @@ class _OrderCard extends StatelessWidget {
 
 class OrderDetailPage extends StatefulWidget {
   final Map<String, dynamic> order;
+  final String technicianName;
 
-  const OrderDetailPage({super.key, required this.order});
+  const OrderDetailPage({
+    super.key,
+    required this.order,
+    required this.technicianName,
+  });
 
   @override
   State<OrderDetailPage> createState() => _OrderDetailPageState();
@@ -576,7 +831,10 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => AddFindingSheet(orderId: widget.order['id'].toString()),
+      builder: (_) => AddFindingSheet(
+        orderId: widget.order['id'].toString(),
+        technicianName: widget.technicianName,
+      ),
     );
 
     if (result == true && mounted) {
@@ -751,6 +1009,8 @@ class _FindingCard extends StatelessWidget {
                   ),
                   Text('Kondisi : ${v('kondisi')}'),
                   Text('Quantity : ${v('quantity')}'),
+                  if (v('pengirim_teknisi') != '-')
+                    Text('Teknisi : ${v('pengirim_teknisi')}'),
                   const SizedBox(height: 5),
                   Text(
                     v('status').replaceAll('_', ' '),
@@ -838,8 +1098,13 @@ class _FindingPhotoState extends State<_FindingPhoto> {
 
 class AddFindingSheet extends StatefulWidget {
   final String orderId;
+  final String technicianName;
 
-  const AddFindingSheet({super.key, required this.orderId});
+  const AddFindingSheet({
+    super.key,
+    required this.orderId,
+    required this.technicianName,
+  });
 
   @override
   State<AddFindingSheet> createState() => _AddFindingSheetState();
@@ -937,6 +1202,7 @@ class _AddFindingSheetState extends State<AddFindingSheet> {
         'nama_part': _part.text.trim(),
         'kondisi': _condition.text.trim(),
         'quantity': qty,
+        'pengirim_teknisi': widget.technicianName.trim(),
         'status': 'menunggu_harga',
       });
 
